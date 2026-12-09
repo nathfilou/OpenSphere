@@ -1,5 +1,6 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
-import { join, resolve, basename } from 'node:path';
+import { join, resolve, basename, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { readSystem } from './system.js';
 import { readStats } from './stats.js';
@@ -8,18 +9,23 @@ import { config } from '../config.js';
 
 const LOG_NAME_RE = /^[a-z0-9_-]+$/i;
 const MAX_LOG_BYTES = 512 * 1024;
+const PUBLIC_DIR = fileURLToPath(new URL('./public/', import.meta.url));
+
+const STATIC_EXT: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+  '.png': 'image/png',
+};
 
 async function safeLogPath(name: string): Promise<string | null> {
   if (!LOG_NAME_RE.test(name)) return null;
   const dir = resolve(config.admin.logsDir);
   const path = join(dir, name + '.log');
   if (!path.startsWith(dir + '/')) return null;
-  try {
-    await stat(path);
-    return path;
-  } catch {
-    return null;
-  }
+  try { await stat(path); return path; } catch { return null; }
 }
 
 async function tailFile(path: string, maxBytes = MAX_LOG_BYTES): Promise<string> {
@@ -28,10 +34,33 @@ async function tailFile(path: string, maxBytes = MAX_LOG_BYTES): Promise<string>
 }
 
 export async function registerAdminRoutes(app: FastifyInstance) {
+  // Page principale : sert index.html depuis public/
   app.get('/admin', async (_req, reply) => {
-    const html = await readFile(new URL('./dashboard.html', import.meta.url), 'utf8');
+    const html = await readFile(join(PUBLIC_DIR, 'index.html'), 'utf8');
     reply.header('content-type', 'text/html; charset=utf-8');
     return html;
+  });
+
+  // Assets statiques sous public/
+  app.get('/admin/static/*', async (req, reply) => {
+    const raw = (req.params as { '*': string })['*'];
+    if (!raw || raw.includes('..') || raw.startsWith('/')) {
+      return reply.code(400).send({ error: 'bad path' });
+    }
+    const ext = extname(raw).toLowerCase();
+    if (!(ext in STATIC_EXT)) return reply.code(404).send({ error: 'not found' });
+
+    const full = resolve(PUBLIC_DIR, raw);
+    if (!full.startsWith(PUBLIC_DIR)) return reply.code(400).send({ error: 'bad path' });
+
+    try {
+      const data = await readFile(full);
+      reply.header('content-type', STATIC_EXT[ext]);
+      reply.header('cache-control', 'no-cache');
+      return data;
+    } catch {
+      return reply.code(404).send({ error: 'not found' });
+    }
   });
 
   app.get('/admin/api/system', async () => readSystem());
@@ -59,7 +88,6 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       reply.header('content-type', 'text/plain; charset=utf-8');
       return content;
     } catch (e) {
-      logger.warn({ err: e, name }, 'read log failed');
       return reply.code(500).send({ error: 'read failed' });
     }
   });

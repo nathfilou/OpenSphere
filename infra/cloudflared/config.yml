@@ -1,0 +1,12 @@
+tunnel: c2fc2850-2aa9-46ee-bb3c-c378f9d5c02a
+credentials-file: /workspaces/OpenSphere/infra/cloudflared/tunnel.json
+
+ingress:
+  - hostname: server.opensphere.cc.cd
+    service: http://localhost:8080
+    originRequest:
+      connectTimeout: 30s
+      keepAliveConnections: 100
+      keepAliveTimeout: 90s
+      disableChunkedEncoding: false
+  - service: http_status:404

@@ -80,9 +80,20 @@ export async function registerOsnpRoutes(app: FastifyInstance) {
     const agent = await authenticateAgent(req);
     const result = validateMessage(req.body);
     if (!result.ok) return reply.code(400).send({ error: 'invalid message', details: result.errors });
+    const p = (result.value.payload ?? {}) as {
+      tasks_in_progress?: number;
+      load?: { cpu?: number };
+    };
+    const cpuLoad = typeof p.load?.cpu === 'number' ? p.load.cpu : null;
+    const tasksInProgress = typeof p.tasks_in_progress === 'number' ? p.tasks_in_progress : null;
     await pool.query(
-      `UPDATE agents SET last_heartbeat_at = now(), status = 'online' WHERE id = $1`,
-      [agent.id],
+      `UPDATE agents
+      SET last_heartbeat_at = now(),
+          status = 'online',
+          last_cpu_load = COALESCE($2, last_cpu_load),
+          last_tasks_in_progress = COALESCE($3, last_tasks_in_progress)
+      WHERE id = $1`,
+      [agent.id, cpuLoad, tasksInProgress],
     );
     return reply.send(envelope('heartbeat_ack', { agent_id: agent.id }));
   });

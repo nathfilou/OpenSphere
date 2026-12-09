@@ -13,6 +13,7 @@ export type ContentStats = {
   outbox_index_pending: number;
   outbox_applied: number;
   outbox_dropped: number;
+  quality_total: number;
 };
 export type AgentRow = {
   id: string;
@@ -20,6 +21,16 @@ export type AgentRow = {
   status: string;
   last_heartbeat_at: string | null;
   age_seconds: number;
+  last_cpu_load: number | null;
+  last_tasks_in_progress: number | null;
+  tasks_done_1h: number;
+  tasks_failed_1h: number;
+  tasks_done_total: number;
+  cpu_count: number | null;
+  ram_mb: number | null;
+  os: string | null;
+  agent_version: string | null;
+  location_hint: string | null;
 };
 
 export type StatsSnapshot = {
@@ -71,12 +82,28 @@ export async function readStats(): Promise<StatsSnapshot> {
            (SELECT count(*)::int FROM index_outbox WHERE state='pending_quality' AND applied_at IS NULL) AS outbox_quality_pending,
            (SELECT count(*)::int FROM index_outbox WHERE state='pending_index' AND applied_at IS NULL) AS outbox_index_pending,
            (SELECT count(*)::int FROM index_outbox WHERE applied_at IS NOT NULL) AS outbox_applied,
-           (SELECT count(*)::int FROM index_outbox WHERE state='dropped') AS outbox_dropped`,
+           (SELECT count(*)::int FROM index_outbox WHERE state='dropped') AS outbox_dropped,
+           (SELECT count(*)::int FROM quality_results) AS quality_total`,
       ),
       client.query<AgentRow>(
-        `SELECT id, agent_type, status, last_heartbeat_at,
-                COALESCE(EXTRACT(EPOCH FROM (now() - last_heartbeat_at))::int, 0) AS age_seconds
-         FROM agents ORDER BY registered_at DESC LIMIT 20`,
+        `SELECT
+           a.id, a.agent_type, a.status, a.last_heartbeat_at,
+           COALESCE(EXTRACT(EPOCH FROM (now() - a.last_heartbeat_at))::int, 0) AS age_seconds,
+           a.last_cpu_load, a.last_tasks_in_progress,
+           COALESCE((SELECT count(*)::int FROM tasks t
+                     WHERE t.agent_id = a.id AND t.state = 'DONE'
+                       AND t.updated_at > now() - interval '1 hour'), 0) AS tasks_done_1h,
+           COALESCE((SELECT count(*)::int FROM tasks t
+                     WHERE t.agent_id = a.id AND t.state = 'FAILED'
+                       AND t.updated_at > now() - interval '1 hour'), 0) AS tasks_failed_1h,
+           COALESCE((SELECT count(*)::int FROM tasks t
+                     WHERE t.agent_id = a.id AND t.state = 'DONE'), 0) AS tasks_done_total,
+           c.cpu_count, c.ram_mb, c.os, c.agent_version,
+           a.location_hint
+         FROM agents a
+         LEFT JOIN agent_capabilities c ON c.agent_id = a.id
+         ORDER BY a.last_heartbeat_at DESC NULLS LAST
+         LIMIT 50`,
       ),
       client.query<{ key: string; value: string }>(
         `SELECT key, value FROM stats_counters ORDER BY key`,

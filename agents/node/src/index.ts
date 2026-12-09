@@ -76,37 +76,6 @@ function sanitizeText(s: string): string {
   return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
 }
 
-async function executeFetch(task: Envelope) {
-  const taskId = task.task_id!;
-  const attempt = task.attempt!;
-  await acceptTask(taskId);
-  const url = (task.payload as { data: { url: string } }).data.url;
-  const MAX_BYTES = 1_500_000;
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20_000);
-    const res = await fetch(url, {
-      signal: controller.signal,
-      redirect: 'follow',
-      headers: { 'user-agent': 'OpenSphereBot/0.1 (+https://opensphere.example/bot)' },
-    });
-    clearTimeout(timeout);
-    let html = await res.text();
-    if (html.length > MAX_BYTES) html = html.slice(0, MAX_BYTES);
-    html = sanitizeText(html);
-    await submitResult(taskId, attempt, 'success', {
-      url,
-      http_status: res.status,
-      content_type: res.headers.get('content-type'),
-      html,
-      bytes: html.length,
-      content_hash: await hash(html),
-    });
-  } catch (e: any) {
-    const code = e?.name === 'AbortError' ? 'FETCH_TIMEOUT' : 'FETCH_ERROR';
-    await submitError(taskId, attempt, code, true);
-  }
-}
 
 async function pickTask(): Promise<Envelope | null> {
   const res = await fetch(`${CENTRAL}/osnp/v1/task/pick`, {

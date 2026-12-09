@@ -13,7 +13,7 @@ warn() { printf '%s⚠%s %s\n'  "$YEL" "$NC" "$*" >&2; }
 err()  { printf '%s✖%s %s\n'  "$RED" "$NC" "$*" >&2; }
 dim()  { printf '%s%s%s\n'    "$DIM" "$*" "$NC"; }
 
-SERVICES=(central agent extraction indexer ct-source quality)
+SERVICES=(central agent extraction indexer quality ct-source tunnel)
 
 load_env() {
   cd "$ROOT"
@@ -49,6 +49,7 @@ cleanup_orphans() {
   if pkill -f "OpenSphere/central/node_modules/tsx" 2>/dev/null; then killed=$((killed+1)); fi
   if pkill -f "OpenSphere/agents/node/node_modules/tsx" 2>/dev/null; then killed=$((killed+1)); fi
   if pkill -f "OpenSphere.*npm run dev" 2>/dev/null; then killed=$((killed+1)); fi
+  if pkill -f "cloudflared tunnel" 2>/dev/null; then killed=$((killed+1)); fi
 
   # Dernier recours : ce qui écoute encore sur le port central
   local opid
@@ -202,6 +203,9 @@ cmd_start() {
     CENTRAL_URL="$CENTRAL_URL" BOOTSTRAP_SECRET="$BOOTSTRAP_SECRET" \
     AGENT_CONCURRENCY="${AGENT_CONCURRENCY:-16}" \
     npm run dev
+
+  launch_in tunnel "$ROOT" \
+    cloudflared tunnel --config "$ROOT/infra/cloudflared/config.yml" run server
 
   sleep 2
   echo

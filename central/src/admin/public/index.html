@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenSphere</title>
+<link rel="stylesheet" href="/admin/static/style.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>
+    </svg>
+    <span>OpenSphere</span>
+  </div>
+  <nav>
+    <a href="#overview" data-view="overview" class="nav-item active">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/>
+        <rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/>
+      </svg>
+      Vue d'ensemble
+    </a>
+    <a href="#machines" data-view="machines" class="nav-item">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="2" y="3" width="20" height="6" rx="1"/><rect x="2" y="15" width="20" height="6" rx="1"/>
+        <circle cx="6" cy="6" r="1"/><circle cx="6" cy="18" r="1"/>
+      </svg>
+      Machines <span class="badge" id="nav-agents-count">0</span>
+    </a>
+    <a href="#tasks" data-view="tasks" class="nav-item">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+      </svg>
+      Tâches
+    </a>
+    <a href="#pipeline" data-view="pipeline" class="nav-item">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M3 12h4l2-6 4 12 2-6h6"/>
+      </svg>
+      Pipeline
+    </a>
+    <a href="#discovery" data-view="discovery" class="nav-item">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+      </svg>
+      Découverte
+    </a>
+    <a href="#quality" data-view="quality" class="nav-item">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M12 2l3 7h7l-5.5 4.5L18 21l-6-4-6 4 1.5-7.5L2 9h7z"/>
+      </svg>
+      Qualité
+    </a>
+    <a href="#logs" data-view="logs" class="nav-item">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M4 4h16v16H4z"/><path d="M8 8h8M8 12h8M8 16h4"/>
+      </svg>
+      Logs
+    </a>
+  </nav>
+  <div class="sidebar-footer">
+    <span id="live" class="live-pill off">● hors ligne</span>
+    <span id="clock" class="clock">--:--:--</span>
+  </div>
+</aside>
+
+<main class="content">
+  <header class="topbar">
+    <h1 id="view-title">Vue d'ensemble</h1>
+    <div class="quick-stats" id="quick-stats">
+      <div class="qstat"><span class="qlabel">tâches/s</span><span class="qval" id="q-tasks">—</span></div>
+      <div class="qstat"><span class="qlabel">découvertes/s</span><span class="qval" id="q-disc">—</span></div>
+      <div class="qstat"><span class="qlabel">agents</span><span class="qval" id="q-agents">—</span></div>
+      <div class="qstat"><span class="qlabel">file</span><span class="qval" id="q-queue">—</span></div>
+    </div>
+  </header>
+
+  <div class="view" id="view-overview"></div>
+  <div class="view" id="view-machines" hidden></div>
+  <div class="view" id="view-tasks" hidden></div>
+  <div class="view" id="view-pipeline" hidden></div>
+  <div class="view" id="view-discovery" hidden></div>
+  <div class="view" id="view-quality" hidden></div>
+  <div class="view" id="view-logs" hidden></div>
+</main>
+
+<script type="module" src="/admin/static/app.js"></script>
+</body>
+</html>
