@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: opensphere
+      POSTGRES_PASSWORD: opensphere
+      POSTGRES_DB: opensphere
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U opensphere"]
+      interval: 5s
+      retries: 10
+
+  opensearch:
+    image: opensearchproject/opensearch:2.15.0
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: "dev_dev_dev_dev"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      bootstrap.memory_lock: "true"
+    ports: ["9200:9200"]
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+
+  extraction-worker:
+    build: { context: ./services }
+    command: ["opensphere-extraction-worker"]
+    environment:
+      DATABASE_URL: postgres://opensphere:opensphere@postgres:5432/opensphere
+      POLL_INTERVAL: "2"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  indexer-worker:
+    build: { context: ./services }
+    command: ["opensphere-indexer-worker"]
+    environment:
+      DATABASE_URL: postgres://opensphere:opensphere@postgres:5432/opensphere
+      OPENSEARCH_URL: http://opensearch:9200
+    depends_on:
+      postgres: { condition: service_healthy }
+      opensearch: { condition: service_started }
+
+volumes:
+  pgdata:

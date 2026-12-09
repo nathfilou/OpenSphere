@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>OpenSphere</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;
+       background:#0b0c0e;color:#c9d1d9}
+  header{padding:10px 16px;border-bottom:1px solid #21262d;
+         display:flex;align-items:baseline;gap:16px}
+  header h1{font-size:13px;font-weight:600;color:#e6edf3}
+  .live{font-size:11px;color:#3fb950}
+  .live.off{color:#f85149}
+  #ts{margin-left:auto;font-size:11px;color:#6e7681}
+  main{padding:16px;display:grid;gap:12px;
+       grid-template-columns:repeat(auto-fit,minmax(320px,1fr));
+       max-width:1600px}
+  .panel{background:#0f1216;border:1px solid #21262d;border-radius:4px;
+         padding:12px 14px}
+  .panel h2{font-size:10px;font-weight:600;letter-spacing:.8px;
+            text-transform:uppercase;color:#6e7681;margin-bottom:10px}
+  .row{display:flex;justify-content:space-between;padding:3px 0;
+       font-variant-numeric:tabular-nums}
+  .row .k{color:#8b949e}
+  .row .v{color:#e6edf3}
+  .row .v.ok{color:#3fb950}
+  .row .v.warn{color:#d29922}
+  .row .v.err{color:#f85149}
+  .bar{height:3px;background:#21262d;margin:4px 0 10px;border-radius:2px;
+       overflow:hidden}
+  .bar>i{display:block;height:100%;background:#388bfd;transition:width .3s}
+  .bar.warn>i{background:#d29922}
+  .bar.err>i{background:#f85149}
+  canvas{display:block;width:100%;height:70px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px 20px}
+  .stat{padding:6px 0}
+  .stat .n{font-size:18px;font-weight:600;color:#e6edf3;
+           font-variant-numeric:tabular-nums}
+  .stat .l{font-size:10px;color:#6e7681;text-transform:uppercase;
+           letter-spacing:.5px}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th{text-align:left;color:#6e7681;font-weight:500;font-size:10px;
+     text-transform:uppercase;letter-spacing:.5px;padding:4px 6px;
+     border-bottom:1px solid #21262d}
+  td{padding:4px 6px;border-bottom:1px solid #161b22;
+     font-variant-numeric:tabular-nums;color:#c9d1d9}
+  td.num{text-align:right}
+  .badge{display:inline-block;padding:1px 6px;border-radius:3px;
+         font-size:10px;font-weight:600}
+  .b-on{background:#1a3822;color:#3fb950}
+  .b-off{background:#2a1618;color:#f85149}
+  .b-dis{background:#21262d;color:#6e7681}
+  .b-usable{background:#1a3822;color:#3fb950}
+  .b-weak{background:#3a2f14;color:#d29922}
+  .b-dup{background:#1c2333;color:#58a6ff}
+  .b-spam{background:#2a1618;color:#f85149}
+  .b-unc{background:#21262d;color:#8b949e}
+  .tabs{display:flex;gap:4px;margin-bottom:8px;flex-wrap:wrap}
+  .tabs button{background:transparent;color:#6e7681;border:1px solid #21262d;
+               padding:2px 8px;border-radius:3px;cursor:pointer;font-size:11px;
+               font-family:inherit}
+  .tabs button.on{background:#21262d;color:#e6edf3;border-color:#30363d}
+  .tabs button.alert{color:#f85149;border-color:#3a1618}
+  .tabs button.alert.on{background:#2a1618;color:#f85149}
+  .logs{font-size:11px;line-height:1.35;background:#05060a;
+        padding:8px 10px;border-radius:3px;max-height:280px;overflow:auto;
+        white-space:pre-wrap;color:#8b949e;font-family:inherit}
+  .logs .e{color:#f85149}
+  .logs .w{color:#d29922}
+  .logs .i{color:#8b949e}
+  .filters{display:flex;gap:4px;margin-left:auto}
+  .filters button{background:transparent;color:#6e7681;border:1px solid #21262d;
+                  padding:1px 6px;border-radius:3px;cursor:pointer;
+                  font-size:10px;font-family:inherit}
+  .filters button.on{background:#21262d;color:#e6edf3}
+  .hdr{display:flex;align-items:center;margin-bottom:8px}
+  .hdr h2{margin:0}
+  .hdr .filters{margin-left:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>OpenSphere</h1>
+  <span id="live" class="live off">● hors ligne</span>
+  <span id="ts"></span>
+</header>
+<main>
+
+  <section class="panel">
+    <h2>Système</h2>
+    <div class="row"><span class="k">CPU</span><span class="v" id="cpu-v">—</span></div>
+    <div class="bar" id="cpu-b"><i style="width:0"></i></div>
+    <div class="row"><span class="k">RAM</span><span class="v" id="mem-v">—</span></div>
+    <div class="bar" id="mem-b"><i style="width:0"></i></div>
+    <div class="row"><span class="k">Disque</span><span class="v" id="dsk-v">—</span></div>
+    <div class="bar" id="dsk-b"><i style="width:0"></i></div>
+    <div class="grid2" style="margin-top:10px">
+      <div class="row"><span class="k">cœurs</span><span class="v" id="cores">—</span></div>
+      <div class="row"><span class="k">load 1m</span><span class="v" id="load">—</span></div>
+      <div class="row"><span class="k">uptime</span><span class="v" id="up">—</span></div>
+      <div class="row"><span class="k">node rss</span><span class="v" id="rss">—</span></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Débit (2 min)</h2>
+    <canvas id="ch-throughput"></canvas>
+    <div class="grid2" style="margin-top:8px">
+      <div class="stat"><div class="n" id="t-rate">—</div><div class="l">tâches/s</div></div>
+      <div class="stat"><div class="n" id="d-rate">—</div><div class="l">découvertes/s</div></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Tâches</h2>
+    <div class="grid2">
+      <div class="stat"><div class="n ok" id="t-done">—</div><div class="l">terminées</div></div>
+      <div class="stat"><div class="n warn" id="t-pend">—</div><div class="l">en attente</div></div>
+      <div class="stat"><div class="n" id="t-run">—</div><div class="l">en cours</div></div>
+      <div class="stat"><div class="n err" id="t-fail">—</div><div class="l">échouées</div></div>
+    </div>
+    <table style="margin-top:10px">
+      <thead><tr><th>Type</th><th>État</th><th class="num">N</th></tr></thead>
+      <tbody id="t-tb"></tbody>
+    </table>
+  </section>
+
+  <section class="panel">
+    <h2>Qualité</h2>
+    <table>
+      <thead><tr><th>Verdict</th><th class="num">N</th><th class="num">%</th></tr></thead>
+      <tbody id="q-tb"><tr><td colspan="3" style="color:#6e7681">aucune évaluation</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="panel">
+    <h2>Pipeline</h2>
+    <div class="row"><span class="k">URLs</span><span class="v" id="p-urls">—</span></div>
+    <div class="row"><span class="k">Pages</span><span class="v" id="p-pages">—</span></div>
+    <div class="row"><span class="k">Domaines</span><span class="v" id="p-dom">—</span></div>
+    <div class="row"><span class="k">Liens</span><span class="v" id="p-links">—</span></div>
+    <div class="row"><span class="k">Outbox attente qualité</span><span class="v warn" id="p-oq">—</span></div>
+    <div class="row"><span class="k">Outbox prêt index</span><span class="v" id="p-oi">—</span></div>
+    <div class="row"><span class="k">Outbox appliqués</span><span class="v ok" id="p-oa">—</span></div>
+    <div class="row"><span class="k">Outbox écartés</span><span class="v err" id="p-od">—</span></div>
+  </section>
+
+  <section class="panel">
+    <h2>Découverte</h2>
+    <div class="row"><span class="k">sources en attente</span><span class="v warn" id="d-pend">—</span></div>
+    <div class="row"><span class="k">sources consommées</span><span class="v" id="d-cons">—</span></div>
+    <div class="row"><span class="k">domaines découverts</span><span class="v" id="d-total">—</span></div>
+    <table style="margin-top:8px">
+      <thead><tr><th>État</th><th class="num">N</th></tr></thead>
+      <tbody id="d-tb"></tbody>
+    </table>
+  </section>
+
+  <section class="panel">
+    <h2>Agents</h2>
+    <table>
+      <thead><tr><th>ID</th><th>Type</th><th>État</th><th class="num">Heartbeat</th></tr></thead>
+      <tbody id="ag-tb"></tbody>
+    </table>
+  </section>
+
+  <section class="panel" style="grid-column:1/-1">
+    <div class="hdr">
+      <h2>Logs</h2>
+      <div class="filters" id="lvl">
+        <button data-l="all" class="on">tout</button>
+        <button data-l="warn">warn</button>
+        <button data-l="err">err</button>
+      </div>
+    </div>
+    <div class="tabs" id="log-tabs"></div>
+    <div class="logs" id="log-view">chargement…</div>
+  </section>
+
+</main>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var MAX=120;
+  var hist={tasks:[],disc:[]};
+  var last=null,lastTs=0,curLog=null,lvl='all',es=null;
+
+  function fmt(n){if(n==null)return'—';
+    var u=['B','K','M','G','T'],i=0;
+    while(n>=1024&&i<u.length-1){n/=1024;i++}
+    return(n>=100||i===0?n.toFixed(0):n.toFixed(1))+' '+u[i]}
+  function dur(s){if(s==null)return'—';
+    var d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60);
+    if(d)return d+'j '+h+'h';if(h)return h+'h '+m+'m';return m+'m'}
+  function setBar(id,p,w,e){w=w||70;e=e||90;
+    var b=$(id);b.firstElementChild.style.width=Math.min(100,p)+'%';
+    b.className='bar'+(p>=e?' err':p>=w?' warn':'')}
+  function draw(id,vals){
+    var c=$(id),dpr=window.devicePixelRatio||1;
+    var w=c.clientWidth,h=c.clientHeight;
+    c.width=w*dpr;c.height=h*dpr;
+    var x=c.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);
+    x.clearRect(0,0,w,h);
+    if(vals.length<2)return;
+    var mx=Math.max(1,Math.max.apply(null,vals));
+    var step=w/(MAX-1),off=MAX-vals.length;
+    x.strokeStyle='#388bfd';x.lineWidth=1.2;x.beginPath();
+    for(var i=0;i<vals.length;i++){
+      var px=(off+i)*step,py=h-(vals[i]/mx)*(h-4)-2;
+      i===0?x.moveTo(px,py):x.lineTo(px,py);
+    }
+    x.stroke();
+  }
+  function setKV(id,v,cls){
+    var el=$(id);el.textContent=v;
+    el.className='v'+(cls?' '+cls:'');
+  }
+
+  function renderSys(s){
+    setKV('cpu-v',s.cpu.pct.toFixed(1)+' %',s.cpu.pct>85?'err':s.cpu.pct>70?'warn':'');
+    setBar('cpu-b',s.cpu.pct);
+    setKV('mem-v',s.mem.pct.toFixed(1)+' % ('+fmt(s.mem.used)+'/'+fmt(s.mem.total)+')',
+      s.mem.pct>85?'err':s.mem.pct>75?'warn':'');
+    setBar('mem-b',s.mem.pct);
+    if(s.disk){var dp=100*s.disk.used/s.disk.total;
+      setKV('dsk-v',dp.toFixed(1)+' % ('+fmt(s.disk.used)+'/'+fmt(s.disk.total)+')',dp>85?'err':'');
+      setBar('dsk-b',dp);
+    }else setKV('dsk-v','n/a');
+    setKV('cores',s.cpu.cores);
+    setKV('load',s.cpu.load1.toFixed(2),s.cpu.load1>s.cpu.cores?'warn':'');
+    setKV('up',dur(s.uptime));
+    setKV('rss',fmt(s.proc.rss));
+    $('ts').textContent=new Date(s.ts).toLocaleTimeString();
+  }
+
+  function renderStats(st){
+    var byState={};st.tasks.forEach(function(r){byState[r.state]=r.n});
+    setKV('t-done',byState.DONE||0,'ok');
+    setKV('t-pend',byState.PENDING||0,'warn');
+    setKV('t-run',(byState.RUNNING||0)+(byState.RESERVED||0));
+    setKV('t-fail',(byState.FAILED||0)+(byState.EXPIRED||0),'err');
+
+    var rows='';
+    st.taskTypes.forEach(function(r){
+      rows+='<tr><td>'+r.type+'</td><td>'+r.state+'</td><td class="num">'+r.n+'</td></tr>';
+    });
+    $('t-tb').innerHTML=rows||'<tr><td colspan="3" style="color:#6e7681">aucune</td></tr>';
+
+    var qrows='',total=st.quality.reduce(function(a,r){return a+r.n},0);
+    st.quality.forEach(function(r){
+      var cls={usable:'b-usable',weak:'b-weak',duplicate:'b-dup',spam:'b-spam',uncertain:'b-unc'}[r.verdict]||'';
+      var pct=total?100*r.n/total:0;
+      qrows+='<tr><td><span class="badge '+cls+'">'+r.verdict+'</span></td>'+
+             '<td class="num">'+r.n+'</td><td class="num">'+pct.toFixed(1)+'%</td></tr>';
+    });
+    $('q-tb').innerHTML=qrows||'<tr><td colspan="3" style="color:#6e7681">aucune</td></tr>';
+
+    var c=st.content;
+    setKV('p-urls',c.urls.toLocaleString());
+    setKV('p-pages',c.pages.toLocaleString());
+    setKV('p-dom',c.domains.toLocaleString());
+    setKV('p-links',c.links.toLocaleString());
+    setKV('p-oq',c.outbox_quality_pending.toLocaleString(),'warn');
+    setKV('p-oi',c.outbox_index_pending.toLocaleString());
+    setKV('p-oa',c.outbox_applied.toLocaleString(),'ok');
+    setKV('p-od',c.outbox_dropped.toLocaleString(),c.outbox_dropped>0?'err':'');
+
+    setKV('d-pend',st.discovery.pending.toLocaleString(),'warn');
+    setKV('d-cons',st.discovery.consumed.toLocaleString());
+    setKV('d-total',st.domainsTotal.toLocaleString());
+    var dr='';
+    st.domains.forEach(function(r){
+      dr+='<tr><td>'+r.state+'</td><td class="num">'+r.n+'</td></tr>';
+    });
+    $('d-tb').innerHTML=dr||'<tr><td colspan="2" style="color:#6e7681">aucun</td></tr>';
+
+    var ar='';
+    st.agents.forEach(function(a){
+      var cls=a.status==='online'&&a.age_seconds<120?'b-on':a.status==='disabled'?'b-dis':'b-off';
+      var lab=cls==='b-on'?'online':cls==='b-dis'?'disabled':'offline';
+      ar+='<tr><td>'+a.id.slice(0,8)+'…</td><td>'+a.agent_type+
+          '</td><td><span class="badge '+cls+'">'+lab+'</span></td>'+
+          '<td class="num">'+a.age_seconds+'s</td></tr>';
+    });
+    $('ag-tb').innerHTML=ar||'<tr><td colspan="4" style="color:#6e7681">aucun</td></tr>';
+
+    var now=Date.now();
+    if(last&&lastTs){
+      var dt=(now-lastTs)/1000;
+      if(dt>0){
+        var d=(byState.DONE||0)-(last.byState.DONE||0);
+        var r=st.discovery.consumed-last.discovery.consumed;
+        hist.tasks.push(Math.max(0,d/dt));
+        hist.disc.push(Math.max(0,r/dt));
+        if(hist.tasks.length>MAX){hist.tasks.shift();hist.disc.shift()}
+        setKV('t-rate',(hist.tasks[hist.tasks.length-1]||0).toFixed(1));
+        setKV('d-rate',(hist.disc[hist.disc.length-1]||0).toFixed(1));
+        draw('ch-throughput',hist.tasks);
+      }
+    }
+    lastTs=now;last={byState:byState,discovery:st.discovery};
+  }
+
+  function connect(){
+    if(es)es.close();
+    es=new EventSource('/admin/api/stream');
+    es.onopen=function(){$('live').textContent='● en direct';$('live').className='live'};
+    es.onerror=function(){$('live').textContent='● hors ligne';$('live').className='live off'};
+    es.onmessage=function(e){
+      try{var m=JSON.parse(e.data);
+        if(m.system)renderSys(m.system);
+        if(m.stats)renderStats(m.stats);
+      }catch(err){console.error(err)}
+    };
+  }
+
+  function classify(line){
+    if(/ERROR|Error|Traceback|✖/.test(line))return 'e';
+    if(/WARN|Warn|⚠/.test(line))return 'w';
+    return 'i';
+  }
+  function paintLog(text){
+    var v=$('log-view');v.innerHTML='';
+    var frag=document.createDocumentFragment();
+    text.split('\n').forEach(function(line){
+      var cls=classify(line);
+      if(lvl==='warn'&&cls!=='w')return;
+      if(lvl==='err'&&cls!=='e')return;
+      var s=document.createElement('span');
+      s.textContent=line+'\n';s.className=cls;
+      frag.appendChild(s);
+    });
+    v.appendChild(frag);v.scrollTop=v.scrollHeight;
+  }
+  function loadLog(name){
+    curLog=name;
+    document.querySelectorAll('#log-tabs button').forEach(function(b){
+      b.classList.toggle('on',b.dataset.name===name);
+    });
+    fetch('/admin/api/logs/'+encodeURIComponent(name)+'?tail=200')
+      .then(function(r){return r.ok?r.text():Promise.reject(r.status)})
+      .then(paintLog)
+      .catch(function(e){$('log-view').textContent='erreur: '+e});
+  }
+  function initLogs(){
+    fetch('/admin/api/logs').then(function(r){return r.json()}).then(function(names){
+      $('log-tabs').innerHTML=names.map(function(n){
+        return '<button data-name="'+n+'">'+n+'</button>';
+      }).join('');
+      document.querySelectorAll('#log-tabs button').forEach(function(b){
+        b.addEventListener('click',function(){loadLog(b.dataset.name)});
+      });
+      if(names.length)loadLog(names[0]);
+    }).catch(function(){$('log-tabs').textContent='logs indisponibles'});
+  }
+
+  document.querySelectorAll('#lvl button').forEach(function(b){
+    b.addEventListener('click',function(){
+      lvl=b.dataset.l;
+      document.querySelectorAll('#lvl button').forEach(function(x){
+        x.classList.toggle('on',x.dataset.l===lvl);
+      });
+      if(curLog)loadLog(curLog);
+    });
+  });
+
+  setInterval(function(){if(curLog)loadLog(curLog)},3000);
+  window.addEventListener('resize',function(){draw('ch-throughput',hist.tasks)});
+  connect();initLogs();
+})();
+</script>
+</body>
+</html>
