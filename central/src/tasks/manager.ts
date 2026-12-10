@@ -42,33 +42,27 @@ export class TaskManager {
     taskTypes: string[],
     leaseSeconds: number,
   ): Promise<Task | null> {
-    // 1. Présélection des 200 candidats au score le plus élevé.
-    //    score = priority + age_hours / 6, plafonné à +24.
-    //    → p1 vieille de 24h score 5, p5 fraîche score 5.
-    //    → p1 vieille de 6 jours score 25 : dépasse tout.
+    // 1. Présélection ordonnée par priority DESC, created_at ASC (utilise l'index partiel).
+    //    L'aging est ajouté côté JS pour que l'index reste utilisable.
     const candidates = await this.db.query<{
       id: string;
       priority: number;
       age_seconds: number;
-      score: number;
     }>(
       `SELECT id, priority,
-              EXTRACT(EPOCH FROM (now() - created_at))::float AS age_seconds,
-              priority + LEAST(EXTRACT(EPOCH FROM (now() - created_at)) / 21600.0, 24) AS score
+              EXTRACT(EPOCH FROM (now() - created_at))::float AS age_seconds
        FROM tasks
        WHERE state = 'PENDING'
          AND not_before <= now()
          AND (cardinality($1::text[]) = 0 OR type = ANY($1::text[]))
-       ORDER BY priority + LEAST(EXTRACT(EPOCH FROM (now() - created_at)) / 21600.0, 24) DESC
-       LIMIT 200`,
+       ORDER BY priority DESC, created_at ASC
+       LIMIT 60`,
       [taskTypes],
     );
 
     if (candidates.rowCount === 0) return null;
 
-    // 2. Tirage pondéré (algorithme A-ExpJ).
-    //    poids = 1.5^(priority + age_hours / 6)
-    //    Une p5 vieille de 12h pèse comme une p9 fraîche.
+    // 2. Tirage pondéré en JS sur ~60 candidats.
     let bestId: string | null = null;
     let bestKey = Infinity;
     for (const row of candidates.rows) {
@@ -81,7 +75,6 @@ export class TaskManager {
       }
     }
     if (!bestId) return null;
-
     // 3. UPDATE atomique : garde state='PENDING' pour la race entre workers.
     const reserved = await this.db.query<Task>(
       `UPDATE tasks

@@ -1,7 +1,7 @@
 from __future__ import annotations
+import hashlib
 import json
 import logging
-from typing import Any
 
 from .extractor import ExtractedPage
 
@@ -9,8 +9,7 @@ log = logging.getLogger(__name__)
 
 
 def persist_extraction(cur, page: ExtractedPage) -> int:
-    """Écrit domains/urls/pages/page_versions/links/index_outbox de façon idempotente.
-    Retourne url_id."""
+    """Écrit domains/urls/pages/page_versions/links/index_outbox de façon idempotente."""
 
     # 1. domain
     cur.execute(
@@ -44,6 +43,7 @@ def persist_extraction(cur, page: ExtractedPage) -> int:
     existing = cur.fetchone()
 
     is_new_version = existing is None or existing["content_hash"] != page.content_hash
+
     if existing is None:
         cur.execute(
             """
@@ -68,9 +68,7 @@ def persist_extraction(cur, page: ExtractedPage) -> int:
         )
     else:
         version = existing["indexed_version"]
-        cur.execute(
-            "UPDATE pages SET updated_at = now() WHERE url_id = %s", [url_id]
-        )
+        cur.execute("UPDATE pages SET updated_at = now() WHERE url_id = %s", [url_id])
 
     if is_new_version:
         cur.execute(
@@ -82,11 +80,25 @@ def persist_extraction(cur, page: ExtractedPage) -> int:
             [url_id, version, page.content_hash],
         )
 
-    # 5. index_outbox — upsert idempotent
+    # 4. links (remplace l'ancien jeu pour cette URL)
+    cur.execute("DELETE FROM links WHERE from_url_id = %s", [url_id])
+    if page.links:
+        rows = [
+            (url_id, l.href, l.rel, l.nofollow, l.internal)
+            for l in page.links
+        ]
+        cur.executemany(
+            "INSERT INTO links "
+            "(from_url_id, to_url_canonical, rel, nofollow, internal) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            rows,
+        )
+
+    # 5. index_outbox — enqueue pour quality-worker
     cur.execute(
         """
-        VALUES ('upsert', 'opensphere_web', %s, %s)
         INSERT INTO index_outbox (op, target_index, doc_id, payload, state)
+        VALUES ('upsert', 'opensphere_web', %s, %s, 'pending_quality')
         """,
         [
             str(url_id),
@@ -100,7 +112,6 @@ def persist_extraction(cur, page: ExtractedPage) -> int:
                     "lang": page.lang,
                     "content_hash": page.content_hash,
                     "version": version,
-                    "indexed_at": _now_iso(cur),
                 }
             ),
         ],
@@ -110,11 +121,4 @@ def persist_extraction(cur, page: ExtractedPage) -> int:
 
 
 def _sha(text: str) -> str:
-    import hashlib
-
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _now_iso(cur) -> str:
-    cur.execute("SELECT to_char(now(), 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ts")
-    return cur.fetchone()["ts"]

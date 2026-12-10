@@ -62,9 +62,6 @@ def process_one(db: Database, cfg: Config, row: dict) -> None:
     task_id = row["task_id"]
     attempt = row["attempt"]
     try:
-        data = payload.get("data", {})
-        html = data.get("html")
-        url = data.get("url")
         payload = row["payload"] if isinstance(row["payload"], dict) else json.loads(row["payload"])
         html = payload.get("html")
         url = payload.get("url")
@@ -132,7 +129,10 @@ def main() -> None:
     signal.signal(signal.SIGINT, _handle_sig)
 
     db = Database(cfg.database_url)
-    log.info("extraction worker starting (poll=%.1fs batch=%d)", cfg.poll_interval_seconds, cfg.batch_size)
+    log.info(
+        "extraction worker starting (poll=%.1fs batch=%d)",
+        cfg.poll_interval_seconds, cfg.batch_size,
+    )
 
     while not _shutdown:
         try:

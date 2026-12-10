@@ -13,7 +13,7 @@ warn() { printf '%s⚠%s %s\n'  "$YEL" "$NC" "$*" >&2; }
 err()  { printf '%s✖%s %s\n'  "$RED" "$NC" "$*" >&2; }
 dim()  { printf '%s%s%s\n'    "$DIM" "$*" "$NC"; }
 
-SERVICES=(central agent extraction indexer quality ct-source tunnel)
+SERVICES=(central agent extraction-1 extraction-2 extraction-3 extraction-4 indexer quality ct-source tunnel)
 
 load_env() {
   cd "$ROOT"
@@ -86,7 +86,7 @@ launch_in() {
   setsid bash -c 'echo $$ > "$1"; cd "$2"; shift 2; exec "$@"' _ \
     "$pidfile" "$dir" "$@" </dev/null >"$logfile" 2>&1 &
   disown 2>/dev/null || true
-  sleep 0.3
+  sleep 1.0
 
   if is_alive "$pidfile"; then
     log "$name started (pid $(cat "$pidfile"))"
@@ -166,13 +166,17 @@ cmd_start() {
   (cd "$ROOT/central" && npm run migrate 2>&1 | grep -E 'applying|complete' || true)
   opensphere-migrate 2>&1 | grep -E 'applying|skip' || true
 
-  launch_in extraction "$ROOT" env \
-    DATABASE_URL="$DATABASE_URL" OPENSEARCH_URL="$OPENSEARCH_URL" \
-    opensphere-extraction-worker
+  for i in 1 2 3 4; do
+    launch_in "extraction-$i" "$ROOT" env \
+      DATABASE_URL="$DATABASE_URL" OPENSEARCH_URL="$OPENSEARCH_URL" \
+      opensphere-extraction-worker
+  done
 
-  launch_in indexer "$ROOT" env \
-    DATABASE_URL="$DATABASE_URL" OPENSEARCH_URL="$OPENSEARCH_URL" \
-    opensphere-indexer-worker
+  for i in 1 2; do
+    launch_in "indexer-$i" "$ROOT" env \
+      DATABASE_URL="$DATABASE_URL" OPENSEARCH_URL="$OPENSEARCH_URL" \
+      opensphere-indexer-worker
+  done
 
   launch_in ct-source "$ROOT" env \
     DATABASE_URL="$DATABASE_URL" \

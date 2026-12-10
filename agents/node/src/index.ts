@@ -58,10 +58,12 @@ async function register() {
   console.log('registered as', agentId);
 }
 
+let inProgress = 0;
+
 async function heartbeat() {
   const body = envelope('heartbeat', {
     agent_id: agentId,
-    payload: { tasks_in_progress: 0, load: { cpu: os.loadavg()[0] } },
+    payload: { tasks_in_progress: inProgress, load: { cpu: os.loadavg()[0] } },
   });
   const res = await fetch(`${CENTRAL}/osnp/v1/heartbeat`, {
     method: 'POST',
@@ -192,7 +194,7 @@ async function executeDiscoveryDomain(task: Envelope) {
   for (const scheme of ['https', 'http'] as const) {
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15_000);
+      const timeout = setTimeout(() => controller.abort(), 5_000);
       const res = await fetch(`${scheme}://${domain}/`, {
         signal: controller.signal,
         redirect: 'follow',
@@ -229,13 +231,18 @@ async function worker(id: number) {
     try {
       const task = await pickTask();
       if (!task) {
-        await new Promise((r) => setTimeout(r, 1_000));
+        await new Promise((r) => setTimeout(r, 200)); // 1000 → 200 ms
         continue;
       }
-      const type = (task.payload as { type: string }).type;
-      if (type === 'fetch_url') await executeFetch(task);
-      else if (type === 'discovery_domain') await executeDiscoveryDomain(task);
-      else await submitError(task.task_id!, task.attempt!, 'INVALID_TASK', false);
+      inProgress++;
+      try {
+        const type = (task.payload as { type: string }).type;
+        if (type === 'fetch_url') await executeFetch(task);
+        else if (type === 'discovery_domain') await executeDiscoveryDomain(task);
+        else await submitError(task.task_id!, task.attempt!, 'INVALID_TASK', false);
+      } finally {
+        inProgress--;
+      }
     } catch (e) {
       console.error(`[worker ${id}] loop error`, e);
       await new Promise((r) => setTimeout(r, 2_000));
