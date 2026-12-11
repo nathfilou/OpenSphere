@@ -48,10 +48,20 @@ export async function registerOsnpRoutes(app: FastifyInstance) {
       const c = p.capabilities;
       await client.query(
         `INSERT INTO agent_capabilities
-         (agent_id, cpu_count, ram_mb, disk_mb, network_mbps, concurrency_max, task_types, os, agent_version)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [agentId, c.cpu_count, c.ram_mb, c.disk_mb, c.network_mbps ?? null,
-         c.concurrency_max, c.task_types, c.os ?? null, c.agent_version ?? null],
+         (agent_id, cpu_count, ram_mb, disk_mb, network_mbps, concurrency_max, task_types, os, agent_version, cpu_score)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [
+          agentId,
+          c.cpu_count,
+          c.ram_mb,
+          c.disk_mb,
+          c.network_mbps ?? 100,
+          c.concurrency_max,
+          c.task_types,
+          c.os ?? null,
+          c.agent_version ?? null,
+          c.cpu_score ?? 100,
+        ],
       );
       await client.query(
         `INSERT INTO audit_log (actor, action, target, details)

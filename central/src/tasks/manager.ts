@@ -37,13 +37,28 @@ function sanitizeJsonable(obj: unknown): unknown {
 export class TaskManager {
   constructor(private readonly db: pg.Pool = pool) {}
 
+  private async allowedTaskTypes(agentId: string, requested: string[]): Promise<string[]> {
+    const { rows } = await this.db.query<{ task_type: string }>(
+      `SELECT tp.task_type
+       FROM task_profiles tp
+       JOIN agent_capabilities c ON c.agent_id = $1
+       WHERE tp.enabled = true
+         AND tp.network_mbps_min <= COALESCE(c.network_mbps, 100)
+         AND tp.cpu_score_min     <= COALESCE(c.cpu_score, 100)
+         AND ($2::text[] = '{}' OR tp.task_type = ANY($2::text[]))`,
+      [agentId, requested],
+    );
+    return rows.map((r) => r.task_type);
+  }
+
   async pickAndReserve(
     agentId: string,
     taskTypes: string[],
     leaseSeconds: number,
   ): Promise<Task | null> {
-    // 1. Présélection ordonnée par priority DESC, created_at ASC (utilise l'index partiel).
-    //    L'aging est ajouté côté JS pour que l'index reste utilisable.
+    const allowed = await this.allowedTaskTypes(agentId, taskTypes);
+    if (allowed.length === 0) return null;
+
     const candidates = await this.db.query<{
       id: string;
       priority: number;
@@ -54,10 +69,10 @@ export class TaskManager {
        FROM tasks
        WHERE state = 'PENDING'
          AND not_before <= now()
-         AND (cardinality($1::text[]) = 0 OR type = ANY($1::text[]))
+         AND type = ANY($1::text[])
        ORDER BY priority DESC, created_at ASC
        LIMIT 60`,
-      [taskTypes],
+      [allowed],
     );
 
     if (candidates.rowCount === 0) return null;

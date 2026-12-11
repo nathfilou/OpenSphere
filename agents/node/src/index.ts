@@ -5,6 +5,8 @@ const CENTRAL = process.env.CENTRAL_URL ?? 'http://localhost:8080';
 const BOOTSTRAP = process.env.BOOTSTRAP_SECRET ?? 'change-me-in-production';
 const AGENT_TASK_TYPES = ['fetch_url', 'discovery_domain'];
 const LEASE_SECONDS = 120;
+const AGENT_NETWORK_MBPS = Number(process.env.AGENT_NETWORK_MBPS ?? 100);
+const AGENT_CPU_SCORE = Number(process.env.AGENT_CPU_SCORE ?? 100);
 
 type Envelope = {
   osnp_version: string;
@@ -43,6 +45,8 @@ async function register() {
         concurrency_max: CONCURRENCY,
         task_types: AGENT_TASK_TYPES,
         os: process.platform,
+        network_mbps: AGENT_NETWORK_MBPS,
+        cpu_score: AGENT_CPU_SCORE,
       },
     },
   });
