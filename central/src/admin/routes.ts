@@ -6,6 +6,7 @@ import { readSystem } from './system.js';
 import { readStats } from './stats.js';
 import { logger } from '../logger.js';
 import { config } from '../config.js';
+import { pool } from '../db.js';
 
 const LOG_NAME_RE = /^[a-z0-9_-]+$/i;
 const MAX_LOG_BYTES = 512 * 1024;
@@ -90,6 +91,45 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     } catch (e) {
       return reply.code(500).send({ error: 'read failed' });
     }
+  });
+
+  app.patch('/admin/api/agents/:id/settings', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const b = req.body as {
+      force_task_types?: string[] | null;
+      concurrency_override?: number | null;
+      network_override_mbps?: number | null;
+      cpu_score_override?: number | null;
+      disabled?: boolean;
+      note?: string | null;
+    };
+    await pool.query(
+      `INSERT INTO agent_settings
+       (agent_id, force_task_types, concurrency_override, network_override_mbps,
+        cpu_score_override, disabled, note, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7, now())
+       ON CONFLICT (agent_id) DO UPDATE SET
+         force_task_types = EXCLUDED.force_task_types,
+         concurrency_override = EXCLUDED.concurrency_override,
+         network_override_mbps = EXCLUDED.network_override_mbps,
+         cpu_score_override = EXCLUDED.cpu_score_override,
+         disabled = EXCLUDED.disabled,
+         note = EXCLUDED.note,
+         updated_at = now()`,
+      [
+        id, b.force_task_types ?? null, b.concurrency_override ?? null,
+        b.network_override_mbps ?? null, b.cpu_score_override ?? null,
+        b.disabled ?? false, b.note ?? null,
+      ],
+    );
+    return { ok: true };
+  });
+
+  app.get('/admin/api/task-profiles', async () => {
+    const { rows } = await pool.query(
+      `SELECT task_type, label FROM task_profiles WHERE enabled = true ORDER BY task_type`,
+    );
+    return rows;
   });
 
   app.get('/admin/api/stream', async (req, reply) => {

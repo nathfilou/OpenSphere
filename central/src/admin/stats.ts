@@ -31,6 +31,17 @@ export type AgentRow = {
   os: string | null;
   agent_version: string | null;
   location_hint: string | null;
+  label: string | null;
+  hostname: string | null;
+  username: string | null;
+  network_mbps: number | null;
+  cpu_score: number | null;
+  force_task_types: string[] | null;
+  concurrency_override: number | null;
+  network_override_mbps: number | null;
+  cpu_score_override: number | null;
+  disabled: boolean | null;
+  note: string | null;
 };
 
 export type StatsSnapshot = {
@@ -87,7 +98,8 @@ export async function readStats(): Promise<StatsSnapshot> {
       ),
       client.query<AgentRow>(
         `SELECT
-           a.id, a.agent_type, a.status, a.last_heartbeat_at,
+           a.id, a.agent_type, a.status, a.last_heartbeat_at, a.label,
+           a.hostname, a.username,
            COALESCE(EXTRACT(EPOCH FROM (now() - a.last_heartbeat_at))::int, 0) AS age_seconds,
            a.last_cpu_load, a.last_tasks_in_progress,
            COALESCE((SELECT count(*)::int FROM tasks t
@@ -98,10 +110,12 @@ export async function readStats(): Promise<StatsSnapshot> {
                        AND t.updated_at > now() - interval '1 hour'), 0) AS tasks_failed_1h,
            COALESCE((SELECT count(*)::int FROM tasks t
                      WHERE t.agent_id = a.id AND t.state = 'DONE'), 0) AS tasks_done_total,
-           c.cpu_count, c.ram_mb, c.os, c.agent_version,
-           a.location_hint
+           c.cpu_count, c.ram_mb, c.os, c.agent_version, c.network_mbps, c.cpu_score,
+           s.force_task_types, s.concurrency_override, s.network_override_mbps,
+           s.cpu_score_override, s.disabled, s.note
          FROM agents a
          LEFT JOIN agent_capabilities c ON c.agent_id = a.id
+         LEFT JOIN agent_settings s ON s.agent_id = a.id
          ORDER BY a.last_heartbeat_at DESC NULLS LAST
          LIMIT 50`,
       ),

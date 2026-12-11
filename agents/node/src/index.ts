@@ -1,68 +1,85 @@
+import { existsSync } from 'node:fs';
+if (existsSync('.env')) process.loadEnvFile('.env');
+
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
+import { getHardwareProfile } from './benchmark.js';
 
 const CENTRAL = process.env.CENTRAL_URL ?? 'http://localhost:8080';
 const BOOTSTRAP = process.env.BOOTSTRAP_SECRET ?? 'change-me-in-production';
-const AGENT_TASK_TYPES = ['fetch_url', 'discovery_domain'];
-const LEASE_SECONDS = 120;
-const AGENT_NETWORK_MBPS = Number(process.env.AGENT_NETWORK_MBPS ?? 100);
-const AGENT_CPU_SCORE = Number(process.env.AGENT_CPU_SCORE ?? 100);
+const CONCURRENCY = Number(process.env.AGENT_CONCURRENCY ?? 8);
+const TASK_TYPES = ['fetch_url', 'discovery_domain'];   // l'agent accepte tout ; le central filtre
 
 type Envelope = {
-  osnp_version: string;
-  message_id: string;
-  type: string;
-  agent_id?: string;
-  task_id?: string;
-  attempt?: number;
-  timestamp: string;
-  payload?: Record<string, unknown>;
+  osnp_version: string; message_id: string; type: string;
+  agent_id?: string; task_id?: string; attempt?: number;
+  timestamp: string; payload?: Record<string, unknown>;
 };
 
 function envelope(type: string, extra: Partial<Envelope> = {}): Envelope {
   return {
-    osnp_version: '1.0',
-    message_id: randomUUID(),
-    type,
-    timestamp: new Date().toISOString(),
-    ...extra,
+    osnp_version: '1.0', message_id: randomUUID(), type,
+    timestamp: new Date().toISOString(), ...extra,
   };
+}
+
+function sanitizeText(s: string): string {
+  return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+}
+
+async function sha(input: string): Promise<string> {
+  const { createHash } = await import('node:crypto');
+  return createHash('sha256').update(input).digest('hex');
 }
 
 let token = '';
 let agentId = '';
+let inProgress = 0;
+let effectiveConcurrency = CONCURRENCY;
+let effectiveTaskTypes = TASK_TYPES;
 
 async function register() {
+  const hostname = os.hostname();
+  const username = process.env.USER ?? process.env.USERNAME ?? 'unknown';
+  const label = `${username}@${hostname}`;
+  const hw = await getHardwareProfile();
+
   const body = envelope('register', {
     payload: {
       agent_type: 'node',
-      agent_version: '0.1.0',
+      agent_version: '0.2.0',
       osnp_version: '1.0',
+      label,
+      hostname,
+      username,
       capabilities: {
         cpu_count: os.cpus().length,
         ram_mb: Math.round(os.totalmem() / 1024 / 1024),
         disk_mb: 10_000,
         concurrency_max: CONCURRENCY,
-        task_types: AGENT_TASK_TYPES,
+        task_types: TASK_TYPES,
         os: process.platform,
-        network_mbps: AGENT_NETWORK_MBPS,
-        cpu_score: AGENT_CPU_SCORE,
+        network_mbps: hw.network_mbps,
+        cpu_score: hw.cpu_score,
       },
     },
   });
+
   const res = await fetch(`${CENTRAL}/osnp/v1/register`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-bootstrap-token': BOOTSTRAP },
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`register failed: ${res.status} ${await res.text()}`);
-  const json = (await res.json()) as Envelope & { payload: { token: string } };
+  const json = (await res.json()) as Envelope & {
+    payload: { token: string; concurrency?: number; task_types?: string[] };
+  };
   token = json.payload.token;
   agentId = json.agent_id!;
-  console.log('registered as', agentId);
+  effectiveConcurrency = json.payload.concurrency ?? CONCURRENCY;
+  effectiveTaskTypes = json.payload.task_types ?? TASK_TYPES;
+  console.log(`registered as ${label} (${agentId.slice(0, 8)}) cpu=${hw.cpu_score} net=${hw.network_mbps}Mbps conc=${effectiveConcurrency}`);
 }
-
-let inProgress = 0;
 
 async function heartbeat() {
   const body = envelope('heartbeat', {
@@ -77,23 +94,14 @@ async function heartbeat() {
   if (!res.ok) console.warn('heartbeat failed', res.status);
 }
 
-function sanitizeText(s: string): string {
-  // Strip null bytes et C0 controls (sauf tab, LF, CR) : Postgres jsonb les rejette.
-  return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
-}
-
-
 async function pickTask(): Promise<Envelope | null> {
   const res = await fetch(`${CENTRAL}/osnp/v1/task/pick`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    body: JSON.stringify({ task_types: AGENT_TASK_TYPES }),
+    body: JSON.stringify({ task_types: effectiveTaskTypes }),
   });
   if (res.status === 204) return null;
-  if (!res.ok) {
-    console.warn('pick failed', res.status);
-    return null;
-  }
+  if (!res.ok) { console.warn('pick failed', res.status); return null; }
   return (await res.json()) as Envelope;
 }
 
@@ -110,10 +118,7 @@ async function submitResult(taskId: string, attempt: number, status: 'success' |
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify(envelope('task_result', {
-      agent_id: agentId,
-      task_id: taskId,
-      attempt,
-      payload: { status, data },
+      agent_id: agentId, task_id: taskId, attempt, payload: { status, data },
     })),
   });
   if (!res.ok) console.warn('result failed', res.status, await res.text());
@@ -124,10 +129,7 @@ async function submitError(taskId: string, attempt: number, code: string, retrya
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify(envelope('task_error', {
-      agent_id: agentId,
-      task_id: taskId,
-      attempt,
-      payload: { code, retryable },
+      agent_id: agentId, task_id: taskId, attempt, payload: { code, retryable },
     })),
   });
   if (!res.ok) console.warn('error report failed', res.status);
@@ -141,27 +143,18 @@ async function executeFetch(task: Envelope) {
   const MAX_BYTES = 1_500_000;
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20_000);
+    const t = setTimeout(() => controller.abort(), 20_000);
     const res = await fetch(url, {
-      signal: controller.signal,
-      redirect: 'follow',
-      headers: { 'user-agent': 'OpenSphereBot/0.1 (+https://opensphere.example/bot)' },
+      signal: controller.signal, redirect: 'follow',
+      headers: { 'user-agent': 'OpenSphereBot/0.2 (+https://opensphere.cc.cd/bot)' },
     });
-    clearTimeout(timeout);
+    clearTimeout(t);
     let html = await res.text();
-    let truncated = false;
-    if (html.length > MAX_BYTES) {
-      html = html.slice(0, MAX_BYTES);
-      truncated = true;
-    }
+    if (html.length > MAX_BYTES) html = html.slice(0, MAX_BYTES);
+    html = sanitizeText(html);
     await submitResult(taskId, attempt, 'success', {
-      url,
-      http_status: res.status,
-      content_type: res.headers.get('content-type'),
-      html,
-      truncated,
-      bytes: html.length,
-      content_hash: await hash(html),
+      url, http_status: res.status, content_type: res.headers.get('content-type'),
+      html, bytes: html.length, content_hash: await sha(html),
     });
   } catch (e: any) {
     const code = e?.name === 'AbortError' ? 'FETCH_TIMEOUT' : 'FETCH_ERROR';
@@ -173,16 +166,11 @@ async function executeDiscoveryDomain(task: Envelope) {
   const taskId = task.task_id!;
   const attempt = task.attempt!;
   await acceptTask(taskId);
-
   const domain = (task.payload as { data: { domain: string } }).data.domain;
   const result: Record<string, any> = {
-    domain,
-    checked_at: new Date().toISOString(),
-    dns: {},
-    http: {},
+    domain, checked_at: new Date().toISOString(), dns: {}, http: {},
   };
 
-  // DNS — IPv4 + IPv6 en parallèle
   const dns = await import('node:dns/promises');
   const [v4, v6] = await Promise.allSettled([dns.resolve4(domain), dns.resolve6(domain)]);
   if (v4.status === 'fulfilled') result.dns.ipv4 = v4.value;
@@ -193,51 +181,43 @@ async function executeDiscoveryDomain(task: Envelope) {
     return;
   }
 
-  // HTTP/HTTPS — HTTPS d'abord, puis HTTP si échec
   let state = 'unreachable';
   for (const scheme of ['https', 'http'] as const) {
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5_000);
+      const t = setTimeout(() => controller.abort(), 5_000);
       const res = await fetch(`${scheme}://${domain}/`, {
-        signal: controller.signal,
-        redirect: 'follow',
-        headers: { 'user-agent': 'OpenSphereBot/0.1 (+https://opensphere.example/bot)' },
+        signal: controller.signal, redirect: 'follow',
+        headers: { 'user-agent': 'OpenSphereBot/0.2 (+https://opensphere.cc.cd/bot)' },
       });
-      clearTimeout(timeout);
+      clearTimeout(t);
       result.http = {
-        scheme,
-        status: res.status,
-        content_type: res.headers.get('content-type'),
-        final_url: res.url,
+        scheme, status: res.status,
+        content_type: res.headers.get('content-type'), final_url: res.url,
       };
-      if (res.status >= 200 && res.status < 400) {
-        state = 'live';
-        break;
-      }
-    } catch {
-      /* on tente le scheme suivant */
-    }
+      if (res.status >= 200 && res.status < 400) { state = 'live'; break; }
+    } catch { /* next scheme */ }
   }
-
   await submitResult(taskId, attempt, 'success', { ...result, state });
 }
 
-async function hash(input: string): Promise<string> {
-  const { createHash } = await import('node:crypto');
-  return createHash('sha256').update(input).digest('hex');
-}
-
-const CONCURRENCY = Number(process.env.AGENT_CONCURRENCY ?? 2);
-
 async function worker(id: number) {
+  let emptyRounds = 0;
   while (true) {
     try {
-      const task = await pickTask();
-      if (!task) {
-        await new Promise((r) => setTimeout(r, 200)); // 1000 → 200 ms
+      if (inProgress >= effectiveConcurrency) {
+        await new Promise((r) => setTimeout(r, 50));
         continue;
       }
+      const task = await pickTask();
+      if (!task) {
+        emptyRounds++;
+        // Backoff adaptatif : 100ms → 200ms → 500ms → 1s (max), reset au premier succès
+        const delay = emptyRounds < 3 ? 100 * emptyRounds : Math.min(1000, 200 * emptyRounds);
+        await new Promise((r) => setTimeout(r, delay));
+        continue;
+      }
+      emptyRounds = 0;
       inProgress++;
       try {
         const type = (task.payload as { type: string }).type;
@@ -256,12 +236,9 @@ async function worker(id: number) {
 
 async function main() {
   await register();
-  setInterval(() => heartbeat().catch(console.warn), 30_000);
-  console.log(`starting ${CONCURRENCY} workers`);
-  await Promise.all(Array.from({ length: CONCURRENCY }, (_, i) => worker(i)));
+  setInterval(() => heartbeat().catch(console.warn), 15_000);
+  console.log(`starting ${effectiveConcurrency} workers`);
+  await Promise.all(Array.from({ length: effectiveConcurrency }, (_, i) => worker(i)));
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+main().catch((e) => { console.error(e); process.exit(1); });

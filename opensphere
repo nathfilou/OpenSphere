@@ -13,7 +13,7 @@ warn() { printf '%s⚠%s %s\n'  "$YEL" "$NC" "$*" >&2; }
 err()  { printf '%s✖%s %s\n'  "$RED" "$NC" "$*" >&2; }
 dim()  { printf '%s%s%s\n'    "$DIM" "$*" "$NC"; }
 
-SERVICES=(central agent extraction-1 extraction-2 extraction-3 extraction-4 indexer quality ct-source tunnel)
+SERVICES=(central agent extraction-1 extraction-2 extraction-3 extraction-4 indexer-1 indexer-2 quality ct-source tunnel)
 
 load_env() {
   cd "$ROOT"
@@ -205,7 +205,6 @@ cmd_start() {
 
   launch_in agent "$ROOT/agents/node" env \
     CENTRAL_URL="$CENTRAL_URL" BOOTSTRAP_SECRET="$BOOTSTRAP_SECRET" \
-    AGENT_CONCURRENCY="${AGENT_CONCURRENCY:-16}" \
     npm run dev
 
   launch_in tunnel "$ROOT" \

@@ -36,45 +36,48 @@ export async function registerOsnpRoutes(app: FastifyInstance) {
     try {
       await client.query('BEGIN');
       const agent = await client.query<{ id: string }>(
-        `INSERT INTO agents (agent_type, osnp_version, location_hint, last_heartbeat_at)
-         VALUES ($1, $2, $3, now()) RETURNING id`,
-        [p.agent_type, p.osnp_version, p.location_hint ?? null],
+        `INSERT INTO agents (agent_type, osnp_version, location_hint, last_heartbeat_at, label, hostname, username)
+         VALUES ($1, $2, $3, now(), $4, $5, $6) RETURNING id`,
+        [
+          p.agent_type, p.osnp_version, p.location_hint ?? null,
+          p.label ?? null, p.hostname ?? null, p.username ?? null,
+        ],
       );
       const agentId = agent.rows[0].id;
+
       await client.query(
         `INSERT INTO agent_credentials (agent_id, token_hash) VALUES ($1, $2)`,
         [agentId, tokenHash],
       );
+
       const c = p.capabilities;
       await client.query(
         `INSERT INTO agent_capabilities
          (agent_id, cpu_count, ram_mb, disk_mb, network_mbps, concurrency_max, task_types, os, agent_version, cpu_score)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [
-          agentId,
-          c.cpu_count,
-          c.ram_mb,
-          c.disk_mb,
-          c.network_mbps ?? 100,
-          c.concurrency_max,
-          c.task_types,
-          c.os ?? null,
-          c.agent_version ?? null,
-          c.cpu_score ?? 100,
-        ],
+        [agentId, c.cpu_count, c.ram_mb, c.disk_mb, c.network_mbps ?? 100,
+         c.concurrency_max, c.task_types, c.os ?? null, c.agent_version ?? null, c.cpu_score ?? 100],
       );
-      await client.query(
-        `INSERT INTO audit_log (actor, action, target, details)
-         VALUES ($1, 'agent.register', $2, $3)`,
-        [p.agent_type, agentId, JSON.stringify({ location_hint: p.location_hint ?? null })],
+
+      // Configuration effective (override si présent dans agent_settings)
+      const settings = await client.query<{
+        force_task_types: string[] | null;
+        concurrency_override: number | null;
+      }>(
+        `SELECT force_task_types, concurrency_override FROM agent_settings WHERE agent_id = $1`,
+        [agentId],
       );
+
       await client.query('COMMIT');
+      const s = settings.rows[0];
       return reply.send(envelope('register_ack', {
         agent_id: agentId,
         payload: {
           token,
           lease_seconds: config.taskLeaseSeconds,
-          heartbeat_seconds: 30,
+          heartbeat_seconds: 15,
+          concurrency: s?.concurrency_override ?? c.concurrency_max,
+          task_types: s?.force_task_types ?? c.task_types,
         },
       }));
     } catch (e) {

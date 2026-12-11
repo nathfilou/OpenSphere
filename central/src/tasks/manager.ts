@@ -53,18 +53,78 @@ export class TaskManager {
 
   async pickAndReserve(
     agentId: string,
-    taskTypes: string[],
+    requestedTypes: string[],
     leaseSeconds: number,
   ): Promise<Task | null> {
-    const allowed = await this.allowedTaskTypes(agentId, taskTypes);
-    if (allowed.length === 0) return null;
-
-    const candidates = await this.db.query<{
-      id: string;
-      priority: number;
-      age_seconds: number;
+    // 1. Charge le profil de l'agent + settings
+    const { rows: caps } = await this.db.query<{
+      network_mbps: number | null;
+      cpu_score: number | null;
+      force_task_types: string[] | null;
+      disabled: boolean | null;
     }>(
-      `SELECT id, priority,
+      `SELECT
+         COALESCE(s.network_override_mbps, c.network_mbps) AS network_mbps,
+         COALESCE(s.cpu_score_override,   c.cpu_score)     AS cpu_score,
+         s.force_task_types,
+         s.disabled
+       FROM agent_capabilities c
+       LEFT JOIN agent_settings s ON s.agent_id = c.agent_id
+       WHERE c.agent_id = $1`,
+      [agentId],
+    );
+    if (caps.length === 0) return null;
+    const profile = caps[0];
+    if (profile.disabled) return null;
+
+    const agentNet = profile.network_mbps ?? 100;
+    const agentCpu = profile.cpu_score ?? 100;
+
+    // 2. Types autorisés : override manuel OU tous les profils activés
+    let allowedTypes: string[];
+    if (profile.force_task_types && profile.force_task_types.length > 0) {
+      allowedTypes = profile.force_task_types;
+    } else if (requestedTypes.length > 0) {
+      allowedTypes = requestedTypes;
+    } else {
+      const { rows } = await this.db.query<{ task_type: string }>(
+        `SELECT task_type FROM task_profiles WHERE enabled = true`,
+      );
+      allowedTypes = rows.map((r) => r.task_type);
+    }
+    if (allowedTypes.length === 0) return null;
+
+    // 3. Récupère les besoins des types autorisés
+    const { rows: taskProfiles } = await this.db.query<{
+      task_type: string;
+      network_mbps_min: number;
+      cpu_score_min: number;
+      weight_network: number;
+      weight_cpu: number;
+    }>(
+      `SELECT task_type, network_mbps_min, cpu_score_min, weight_network, weight_cpu
+       FROM task_profiles WHERE enabled = true AND task_type = ANY($1::text[])`,
+      [allowedTypes],
+    );
+    if (taskProfiles.length === 0) return null;
+
+    // 4. Calcule l'affinité par type
+    const affinityByType = new Map<string, number>();
+    for (const tp of taskProfiles) {
+      const needNet = Math.max(1, tp.network_mbps_min);
+      const needCpu = Math.max(1, tp.cpu_score_min);
+      const netRatio = agentNet / needNet;
+      const cpuRatio = agentCpu / needCpu;
+      const affinity = Math.pow(netRatio, tp.weight_network) * Math.pow(cpuRatio, tp.weight_cpu);
+      affinityByType.set(tp.task_type, Math.max(0.1, Math.min(10, affinity)));
+    }
+
+    // 5. Candidats (60 max)
+    const typesList = Array.from(affinityByType.keys());
+    const { rows: candidates } = await this.db.query<{
+      id: string; type: string; priority: number; age_seconds: number;
+    }>(
+      `SELECT id, type, priority,
               EXTRACT(EPOCH FROM (now() - created_at))::float AS age_seconds
        FROM tasks
        WHERE state = 'PENDING'
@@ -72,38 +132,32 @@ export class TaskManager {
          AND type = ANY($1::text[])
        ORDER BY priority DESC, created_at ASC
        LIMIT 60`,
-      [allowed],
+      [typesList],
     );
+    if (candidates.length === 0) return null;
 
-    if (candidates.rowCount === 0) return null;
-
-    // 2. Tirage pondéré en JS sur ~60 candidats.
+    // 6. Tirage pondéré : weight = 1.5^(priority+aging) × affinity
     let bestId: string | null = null;
     let bestKey = Infinity;
-    for (const row of candidates.rows) {
+    for (const row of candidates) {
+      const affinity = affinityByType.get(row.type) ?? 1;
       const effective = row.priority + Math.min(row.age_seconds / 21600, 24);
-      const weight = Math.pow(1.5, effective);
+      const weight = Math.pow(1.5, effective) * affinity;
       const key = -Math.log(Math.random()) / weight;
-      if (key < bestKey) {
-        bestKey = key;
-        bestId = row.id;
-      }
+      if (key < bestKey) { bestKey = key; bestId = row.id; }
     }
     if (!bestId) return null;
-    // 3. UPDATE atomique : garde state='PENDING' pour la race entre workers.
+
+    // 7. UPDATE atomique
     const reserved = await this.db.query<Task>(
       `UPDATE tasks
-       SET state = 'RESERVED',
-           agent_id = $1,
+       SET state = 'RESERVED', agent_id = $1,
            lease_expires_at = now() + ($2 || ' seconds')::interval,
-           attempts = attempts + 1,
-           updated_at = now()
+           attempts = attempts + 1, updated_at = now()
        WHERE id = $3 AND state = 'PENDING'
        RETURNING id, type, priority, payload, attempts`,
       [agentId, leaseSeconds, bestId],
     );
-
-    // 0 ligne = un autre worker a raflé la tâche entre la sélection et l'UPDATE.
     if (reserved.rowCount === 0) return null;
     return reserved.rows[0];
   }

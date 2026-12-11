@@ -6,3 +6,5 @@ dist/
 services/tests/__pycache__
 infra/cloudflared/tunnel.json
 .pytest_cache/
+run/
+checkpoints/
